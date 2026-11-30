@@ -153,4 +153,4 @@ The `resolve_config()` function in `src/config/mod.rs` implements the priority l
 
 - **`serde_yaml` is deprecated**: ビルド時にdeprecation警告が出る。将来的に`serde_yml`等への移行が必要
 - **Rust 2024 edition / `unsafe_op_in_unsafe_fn`**: edition 2024 ではこの lint がデフォルトで有効（warn）になり、`unsafe fn` の本体でも IOKit FFI 呼び出しなどを明示的な `unsafe {}` ブロックで囲む必要がある。`src/monitor/iokit.rs` の各 `unsafe fn` は本体全体を `unsafe {}` で囲んでこれに対応している（`cargo fix --edition` 互換のスタイル）
-- **macOS限定**: `KARABINER_CLI_PATH`が`/Library/Application Support/...`にハードコードされており、他OSでは動作しない
+- **macOS限定**: `KARABINER_CLI_PATHS`に`karabiner_cli`の候補パス（v17以降の`/Applications/Karabiner-Elements.app/Contents/Helpers/`、旧版の`/Library/Application Support/...`）がハードコードされており、他OSでは動作しない。先に見つかったものを毎回の切り替え時に解決して使う
