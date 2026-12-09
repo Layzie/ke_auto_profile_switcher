@@ -153,7 +153,7 @@ The `resolve_config()` function in `src/config/mod.rs` implements the priority l
 - `.github/workflows/release.yml`: タグ作成と crates.io への publish を統合したワークフロー。タグ push または手動トリガー（`workflow_dispatch`）で起動し、`macos-latest` 上で次の 2 ジョブを順に実行する
   - `release` ジョブ: crates.io に未公開のバージョンなら clippy / test を通したうえで trusted publishing（OIDC）により公開し、`v{version}` タグを作成する
   - `homebrew` ジョブ: `v{version}` タグのソースから universal binary（arm64 + x86_64）をビルドして GitHub Release に添付し、個人 tap `Layzie/homebrew-tap` の `Formula/kaps.rb` を `.github/homebrew/kaps.rb.tmpl` から生成して更新する。crates.io の公開判定には依存せず冪等なので、失敗時はジョブの再実行か手動トリガーで復旧できる（バージョンの再 bump は不要）
-  - tap への push には Secret `HOMEBREW_TAP_TOKEN`（`Layzie/homebrew-tap` に `contents:write` を持つ fine-grained PAT）を使う。PAT には有効期限があり、失効していると `homebrew` ジョブがビルド前に失敗する。更新後に再実行すればよい
+  - tap への push には Secret `HOMEBREW_TAP_TOKEN`（`Layzie/homebrew-tap` に `contents:write` を持つ fine-grained PAT）を使う。PAT が取り消されたり Secret が未設定だったりすると `homebrew` ジョブがビルド前に失敗する。PAT を再発行して Secret を更新したあと再実行すればよい
 
 ## Gotchas
 
