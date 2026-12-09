@@ -115,6 +115,11 @@ jobs:
     runs-on: macos-latest
     permissions:
       contents: write # GitHub Release の作成・アセット添付に必要
+    # main への push が続いたときに、Release 作成や tap への push が競合しない
+    # よう直列に実行する。
+    concurrency:
+      group: homebrew-tap
+      cancel-in-progress: false
     env:
       VERSION: ${{ needs.release.outputs.version }}
       TAG: ${{ needs.release.outputs.tag }}
@@ -127,11 +132,14 @@ jobs:
         with:
           fetch-depth: 0 # タグのソースを展開するためタグも取得する
 
-      # crates.io に公開済み（= タグがある）バージョンだけを Homebrew に出す。
+      # タグがあるバージョンだけを Homebrew に出す。release ジョブは公開済みの
+      # バージョンではタグ作成もスキップするため、「公開は成功したがタグの push
+      # だけ失敗した」場合はここで止まる。どのコミットが公開されたかを自動では
+      # 判断できないので、その場合はタグを手動で作成する。
       - name: Ensure release tag exists
         run: |
           if ! git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
-            echo "::error::Tag ${TAG} does not exist. Publish to crates.io first."
+            echo "::error::Tag ${TAG} does not exist. If ${VERSION} is already on crates.io, the tag push must have failed: create and push ${TAG} on the published commit by hand, then re-run this job."
             exit 1
           fi
 
@@ -139,6 +147,9 @@ jobs:
       # PAT (HOMEBREW_TAP_TOKEN) を使う。PAT には有効期限があるので、ビルドや
       # Release 作成の前に有効性を確認し、失効していればここで止める。
       # 公開リポジトリへの git 操作は匿名でも通ってしまうため、API で確認する。
+      # 確認できるのはトークンが有効かどうかだけで、書き込み権限までは見ない。
+      # 権限不足の場合は最後の push で失敗するが、PAT を直して再実行すれば、
+      # 公開済みアセットを再利用して tap の更新だけがやり直される。
       - name: Verify Homebrew tap token
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
@@ -230,7 +241,7 @@ jobs:
           echo "Universal binary sha256: ${SHA}"
 
       # 個人 tap の Formula/kaps.rb を url/sha256/version で更新する。
-      # 差分がなければ何もしない。
+      # 差分がなければ何もしない。tap 側のほうが新しい場合も何もしない。
       - name: Update Homebrew tap formula
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
@@ -238,6 +249,18 @@ jobs:
         run: |
           git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${TAP_REPO}.git" tap
           mkdir -p tap/Formula
+          # 古い実行を再実行したときに、formula を古いバージョンへ巻き戻さない。
+          CURRENT=""
+          if [ -f tap/Formula/kaps.rb ]; then
+            CURRENT=$(sed -n 's/^ *version "\(.*\)"$/\1/p' tap/Formula/kaps.rb | head -n 1)
+          fi
+          if [ -n "${CURRENT}" ] && [ "${CURRENT}" != "${VERSION}" ]; then
+            NEWEST=$(printf '%s\n%s\n' "${CURRENT}" "${VERSION}" | sort -V | tail -n 1)
+            if [ "${NEWEST}" = "${CURRENT}" ]; then
+              echo "Tap already has kaps ${CURRENT}, which is newer than ${VERSION}. Leaving the formula untouched."
+              exit 0
+            fi
+          fi
           sed -e "s/__VERSION__/${VERSION}/g" -e "s/__SHA256__/${SHA256}/g" \
             .github/homebrew/kaps.rb.tmpl > tap/Formula/kaps.rb
           cd tap
