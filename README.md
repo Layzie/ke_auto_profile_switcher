@@ -235,7 +235,7 @@ default_profile: "Default"
 ## Requirements
 
 - macOS with [Karabiner-Elements](https://karabiner-elements.pqrs.org/) installed
-- The application assumes Karabiner-Elements is installed in the default location (`/Library/Application Support/org.pqrs/Karabiner-Elements/bin/karabiner_cli`)
+- The application assumes Karabiner-Elements is installed in a default location: `/Applications/Karabiner-Elements.app/Contents/Helpers/karabiner_cli` (v17+) or `/Library/Application Support/org.pqrs/Karabiner-Elements/bin/karabiner_cli` (older versions). The first one found is used
 - No extra system permissions are required — device monitoring reads IOKit metadata only and does not request Input Monitoring access
 - No Rust toolchain is required when installing via Homebrew; a Rust toolchain (edition 2024) is only needed when building from source (`cargo install`)
 

@@ -39,6 +39,9 @@ The application follows a modular architecture with clear separation of concerns
 - **Configuration Resolution**: `resolve_config()` function implements priority-based config sourcing
 - **Device Monitor Trait**: `DeviceMonitor` trait provides unified interface for USB and Bluetooth monitoring
 - **Event-Driven Monitoring**: Callback-based design allows flexible response to device events
+- **Disconnect Lookup**: `IoKitMonitor` records `IORegistryEntryGetRegistryEntryID` → `DeviceIdentifier` at connect time and reverse-looks it up on terminate, because device properties may already be gone at removal
+- **Single CFRunLoop Thread**: `IoKitMonitor` delivers all events serially on one thread, so handlers never run concurrently. The `Arc<Mutex<...>>` shared state in `CombinedMonitor` is kept for interface stability and is effectively uncontended
+- **Apply Cache**: `CombinedMonitor` keeps the last applied profile name (`last_applied`) and skips redundant switches to the same profile; `apply_target_profile` holds this lock while invoking the `karabiner_cli` subprocess
 - **Error Propagation**: Custom `Result<T>` type throughout for consistent error handling
 - **Modular Testing**: Each module has dedicated test suites with `tempfile` for filesystem testing
 
@@ -153,4 +156,4 @@ The `resolve_config()` function in `src/config/mod.rs` implements the priority l
 
 - **`serde_yaml` is deprecated**: ビルド時にdeprecation警告が出る。将来的に`serde_yml`等への移行が必要
 - **Rust 2024 edition / `unsafe_op_in_unsafe_fn`**: edition 2024 ではこの lint がデフォルトで有効（warn）になり、`unsafe fn` の本体でも IOKit FFI 呼び出しなどを明示的な `unsafe {}` ブロックで囲む必要がある。`src/monitor/iokit.rs` の各 `unsafe fn` は本体全体を `unsafe {}` で囲んでこれに対応している（`cargo fix --edition` 互換のスタイル）
-- **macOS限定**: `KARABINER_CLI_PATH`が`/Library/Application Support/...`にハードコードされており、他OSでは動作しない
+- **macOS限定**: `KARABINER_CLI_PATHS`に`karabiner_cli`の候補パス（v17以降の`/Applications/Karabiner-Elements.app/Contents/Helpers/`、旧版の`/Library/Application Support/...`）がハードコードされており、他OSでは動作しない。先に見つかったものを毎回の切り替え時に解決して使う
