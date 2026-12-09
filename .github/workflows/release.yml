@@ -120,7 +120,6 @@ jobs:
       TAG: ${{ needs.release.outputs.tag }}
       ASSET: kaps-universal-apple-darwin.tar.gz
       TAP_REPO: Layzie/homebrew-tap
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
     steps:
       - name: Checkout
@@ -155,6 +154,8 @@ jobs:
 
       - name: Check existing GitHub Release
         id: release_state
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           RELEASE_EXISTS=false
           ASSET_EXISTS=false
@@ -170,7 +171,9 @@ jobs:
 
       - name: Install Rust toolchain
         if: steps.release_state.outputs.asset_exists == 'false'
-        uses: actions-rust-lang/setup-rust-toolchain@v1
+        # サードパーティ製 action はタグの付け替えで中身が変わりうるため、
+        # commit SHA で固定する。
+        uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
         with:
           toolchain: stable
           target: aarch64-apple-darwin,x86_64-apple-darwin
@@ -199,6 +202,7 @@ jobs:
       - name: Publish binary to GitHub Release
         if: steps.release_state.outputs.asset_exists == 'false'
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_EXISTS: ${{ steps.release_state.outputs.release_exists }}
         run: |
           if [ "${RELEASE_EXISTS}" = "true" ]; then
@@ -214,6 +218,8 @@ jobs:
       # 変わり、既に配布している tarball と formula が食い違うため。
       - name: Download existing binary from GitHub Release
         if: steps.release_state.outputs.asset_exists == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release download "${TAG}" --pattern "${ASSET}"
 
       - name: Compute sha256
