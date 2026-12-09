@@ -170,11 +170,16 @@ jobs:
         run: |
           RELEASE_EXISTS=false
           ASSET_EXISTS=false
-          if gh release view "${TAG}" --json assets --jq '.assets[].name' > release-assets.txt 2>/dev/null; then
+          if gh release view "${TAG}" --json assets --jq '.assets[].name' > release-assets.txt 2> release-view.err; then
             RELEASE_EXISTS=true
             if grep -qxF "${ASSET}" release-assets.txt; then
               ASSET_EXISTS=true
             fi
+          elif ! grep -qi 'release not found' release-view.err; then
+            # 「存在しない」以外の失敗（API エラー、認証エラーなど）は、作り直しに進まず止める。
+            cat release-view.err >&2
+            echo "::error::Could not query GitHub Release ${TAG}. Re-run this job once the error above is resolved."
+            exit 1
           fi
           echo "release_exists=${RELEASE_EXISTS}" >> "$GITHUB_OUTPUT"
           echo "asset_exists=${ASSET_EXISTS}" >> "$GITHUB_OUTPUT"
@@ -247,16 +252,26 @@ jobs:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           SHA256: ${{ steps.checksum.outputs.sha256 }}
         run: |
-          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${TAP_REPO}.git" tap
+          # トークンは URL にも .git/config にも書かず、このステップの環境変数経由でだけ git に渡す。
+          AUTH=$(printf 'x-access-token:%s' "${HOMEBREW_TAP_TOKEN}" | base64 | tr -d '\n')
+          echo "::add-mask::${AUTH}"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH}"
+          git clone "https://github.com/${TAP_REPO}.git" tap
           mkdir -p tap/Formula
           # 古い実行を再実行したときに、formula を古いバージョンへ巻き戻さない。
+          # sort -V は 1.0.0-rc1 を 1.0.0 より新しいと判定するので、
+          # プレリリース接尾辞を除いた本体部分どうしで比べる（本体が同じなら更新する）。
           CURRENT=""
           if [ -f tap/Formula/kaps.rb ]; then
             CURRENT=$(sed -n 's/^ *version "\(.*\)"$/\1/p' tap/Formula/kaps.rb | head -n 1)
           fi
-          if [ -n "${CURRENT}" ] && [ "${CURRENT}" != "${VERSION}" ]; then
-            NEWEST=$(printf '%s\n%s\n' "${CURRENT}" "${VERSION}" | sort -V | tail -n 1)
-            if [ "${NEWEST}" = "${CURRENT}" ]; then
+          CURRENT_BASE="${CURRENT%%-*}"
+          VERSION_BASE="${VERSION%%-*}"
+          if [ -n "${CURRENT}" ] && [ "${CURRENT_BASE}" != "${VERSION_BASE}" ]; then
+            NEWEST=$(printf '%s\n%s\n' "${CURRENT_BASE}" "${VERSION_BASE}" | sort -V | tail -n 1)
+            if [ "${NEWEST}" = "${CURRENT_BASE}" ]; then
               echo "Tap already has kaps ${CURRENT}, which is newer than ${VERSION}. Leaving the formula untouched."
               exit 0
             fi
