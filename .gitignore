@@ -11,3 +11,6 @@
 
 # macOS
 .DS_Store
+
+# Serena (local MCP tooling; regenerated per machine)
+.serena/

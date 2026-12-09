@@ -39,6 +39,9 @@ The application follows a modular architecture with clear separation of concerns
 - **Configuration Resolution**: `resolve_config()` function implements priority-based config sourcing
 - **Device Monitor Trait**: `DeviceMonitor` trait provides unified interface for USB and Bluetooth monitoring
 - **Event-Driven Monitoring**: Callback-based design allows flexible response to device events
+- **Disconnect Lookup**: `IoKitMonitor` records `IORegistryEntryGetRegistryEntryID` → `DeviceIdentifier` at connect time and reverse-looks it up on terminate, because device properties may already be gone at removal
+- **Single CFRunLoop Thread**: `IoKitMonitor` delivers all events serially on one thread, so handlers never run concurrently. The `Arc<Mutex<...>>` shared state in `CombinedMonitor` is kept for interface stability and is effectively uncontended
+- **Apply Cache**: `CombinedMonitor` keeps the last applied profile name (`last_applied`) and skips redundant switches to the same profile; `apply_target_profile` holds this lock while invoking the `karabiner_cli` subprocess
 - **Error Propagation**: Custom `Result<T>` type throughout for consistent error handling
 - **Modular Testing**: Each module has dedicated test suites with `tempfile` for filesystem testing
 
