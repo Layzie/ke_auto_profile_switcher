@@ -1,12 +1,19 @@
 name: Release to crates.io (trusted publishing)
 
-# main への push で Cargo.toml の version を読み取り、crates.io に未公開なら
-# crates.io へ公開し、公開成功後に v{version} タグを作成・push する。公開を
-# 先に行うことで、公開が失敗したときにタグだけが残り、再実行が「タグ既存」で
-# スキップされてしまう問題を防ぐ。さらに公開済み判定を crates.io 上のバージョン
-# 有無で行うことで冪等性を担保する。タグ作成と公開を同一ジョブ内で完結させる
-# ことで、GITHUB_TOKEN が push したタグでは後続ワークフローが起動しない GitHub
-# Actions の再帰防止仕様を回避している。
+# main への push で Cargo.toml の version を読み取り、次の 2 ジョブを順に実行する。
+#
+# release ジョブ: crates.io に未公開なら公開し、公開成功後に v{version} タグを
+# 作成・push する。公開を先に行うことで、公開が失敗したときにタグだけが残り、
+# 再実行が「タグ既存」でスキップされてしまう問題を防ぐ。さらに公開済み判定を
+# crates.io 上のバージョン有無で行うことで冪等性を担保する。タグ作成と公開を
+# 同一ジョブ内で完結させることで、GITHUB_TOKEN が push したタグでは後続
+# ワークフローが起動しない GitHub Actions の再帰防止仕様を回避している。
+#
+# homebrew ジョブ: v{version} タグのソースから macOS universal binary を作って
+# GitHub Release に添付し、個人 tap (Layzie/homebrew-tap) の formula を更新する。
+# crates.io の公開判定には依存せず、「Release にアセットがあるか」「formula に
+# 差分があるか」だけで動作を決めるので、何度実行しても同じ結果になる。途中で
+# 失敗した場合は、失敗したジョブの再実行か workflow_dispatch で復旧できる。
 on:
   push:
     branches: [main]
@@ -24,6 +31,9 @@ jobs:
     # Karabiner-Elements は macOS 専用。cargo publish の検証ビルドを実際の
     # ターゲットで通すため macOS ランナーで実行する。
     runs-on: macos-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
 
     steps:
       - name: Checkout
@@ -96,4 +106,185 @@ jobs:
           else
             git tag "${{ steps.version.outputs.tag }}"
             git push origin "${{ steps.version.outputs.tag }}"
+          fi
+
+  homebrew:
+    needs: release
+    if: github.ref == 'refs/heads/main'
+    # universal binary の生成 (lipo) に macOS ランナーが必要。
+    runs-on: macos-latest
+    permissions:
+      contents: write # GitHub Release の作成・アセット添付に必要
+    # main への push が続いたときに、Release 作成や tap への push が競合しない
+    # よう直列に実行する。
+    concurrency:
+      group: homebrew-tap
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+      TAG: ${{ needs.release.outputs.tag }}
+      ASSET: kaps-universal-apple-darwin.tar.gz
+      TAP_REPO: Layzie/homebrew-tap
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # タグのソースを展開するためタグも取得する
+
+      # タグがあるバージョンだけを Homebrew に出す。release ジョブは公開済みの
+      # バージョンではタグ作成もスキップするため、「公開は成功したがタグの push
+      # だけ失敗した」場合はここで止まる。どのコミットが公開されたかを自動では
+      # 判断できないので、その場合はタグを手動で作成する。
+      - name: Ensure release tag exists
+        run: |
+          if ! git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "::error::Tag ${TAG} does not exist. If ${VERSION} is already on crates.io, the tag push must have failed: create and push ${TAG} on the published commit by hand, then re-run this job."
+            exit 1
+          fi
+
+      # GITHUB_TOKEN は別リポジトリへ push できないため、tap 限定の fine-grained
+      # PAT (HOMEBREW_TAP_TOKEN) を使う。PAT には有効期限があるので、ビルドや
+      # Release 作成の前に有効性を確認し、失効していればここで止める。
+      # 公開リポジトリへの git 操作は匿名でも通ってしまうため、API で確認する。
+      # 確認できるのはトークンが有効かどうかだけで、書き込み権限までは見ない。
+      # 権限不足の場合は最後の push で失敗するが、PAT を直して再実行すれば、
+      # 公開済みアセットを再利用して tap の更新だけがやり直される。
+      - name: Verify Homebrew tap token
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "${HOMEBREW_TAP_TOKEN}" ]; then
+            echo "::error::Secret HOMEBREW_TAP_TOKEN is not set. Register it, then re-run this job."
+            exit 1
+          fi
+          if ! GH_TOKEN="${HOMEBREW_TAP_TOKEN}" gh api "repos/${TAP_REPO}" --jq '.full_name' >/dev/null; then
+            echo "::error::HOMEBREW_TAP_TOKEN was rejected (expired or revoked?). Renew the token, update the secret, then re-run this job."
+            exit 1
+          fi
+
+      - name: Check existing GitHub Release
+        id: release_state
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RELEASE_EXISTS=false
+          ASSET_EXISTS=false
+          if gh release view "${TAG}" --json assets --jq '.assets[].name' > release-assets.txt 2> release-view.err; then
+            RELEASE_EXISTS=true
+            if grep -qxF "${ASSET}" release-assets.txt; then
+              ASSET_EXISTS=true
+            fi
+          elif ! grep -qi 'release not found' release-view.err; then
+            # 「存在しない」以外の失敗（API エラー、認証エラーなど）は、作り直しに進まず止める。
+            cat release-view.err >&2
+            echo "::error::Could not query GitHub Release ${TAG}. Re-run this job once the error above is resolved."
+            exit 1
+          fi
+          echo "release_exists=${RELEASE_EXISTS}" >> "$GITHUB_OUTPUT"
+          echo "asset_exists=${ASSET_EXISTS}" >> "$GITHUB_OUTPUT"
+          echo "Release exists: ${RELEASE_EXISTS}, asset exists: ${ASSET_EXISTS}"
+
+      - name: Install Rust toolchain
+        if: steps.release_state.outputs.asset_exists == 'false'
+        # サードパーティ製 action はタグの付け替えで中身が変わりうるため、
+        # commit SHA で固定する。
+        uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        with:
+          toolchain: stable
+          target: aarch64-apple-darwin,x86_64-apple-darwin
+          # lint は release ジョブで検証済み。過去のタグを新しい toolchain で
+          # ビルドし直すときに新規 warning で落ちないよう -D warnings を外す。
+          rustflags: ""
+          cache: false
+
+      # HEAD ではなくタグのソースからビルドする。main が先に進んだ後に再実行
+      # しても、crates.io の同バージョンと同じソースのバイナリになる。
+      - name: Build universal binary (arm64 + x86_64)
+        if: steps.release_state.outputs.asset_exists == 'false'
+        run: |
+          git worktree add --detach build-src "${TAG}"
+          cd build-src
+          # macos-latest は arm64 ランナー。x86_64 は SDK 同梱でクロスビルドできる。
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          lipo -create -output ../kaps \
+            target/aarch64-apple-darwin/release/kaps \
+            target/x86_64-apple-darwin/release/kaps
+          cd ..
+          lipo -info kaps
+          tar -czf "${ASSET}" kaps
+
+      - name: Publish binary to GitHub Release
+        if: steps.release_state.outputs.asset_exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_EXISTS: ${{ steps.release_state.outputs.release_exists }}
+        run: |
+          if [ "${RELEASE_EXISTS}" = "true" ]; then
+            gh release upload "${TAG}" "${ASSET}"
+          else
+            gh release create "${TAG}" "${ASSET}" \
+              --title "${TAG}" \
+              --notes "Prebuilt macOS universal binary (arm64 + x86_64) for Homebrew. Install with \`brew install Layzie/tap/kaps\`." \
+              --verify-tag
+          fi
+
+      # 公開済みアセットがあるときは再ビルドしない。ビルドし直すと sha256 が
+      # 変わり、既に配布している tarball と formula が食い違うため。
+      - name: Download existing binary from GitHub Release
+        if: steps.release_state.outputs.asset_exists == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release download "${TAG}" --pattern "${ASSET}"
+
+      - name: Compute sha256
+        id: checksum
+        run: |
+          SHA=$(shasum -a 256 "${ASSET}" | awk '{print $1}')
+          echo "sha256=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "Universal binary sha256: ${SHA}"
+
+      # 個人 tap の Formula/kaps.rb を url/sha256/version で更新する。
+      # 差分がなければ何もしない。tap 側のほうが新しい場合も何もしない。
+      - name: Update Homebrew tap formula
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          SHA256: ${{ steps.checksum.outputs.sha256 }}
+        run: |
+          # トークンは URL にも .git/config にも書かず、このステップの環境変数経由でだけ git に渡す。
+          AUTH=$(printf 'x-access-token:%s' "${HOMEBREW_TAP_TOKEN}" | base64 | tr -d '\n')
+          echo "::add-mask::${AUTH}"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH}"
+          git clone "https://github.com/${TAP_REPO}.git" tap
+          mkdir -p tap/Formula
+          # 古い実行を再実行したときに、formula を古いバージョンへ巻き戻さない。
+          # sort -V は 1.0.0-rc1 を 1.0.0 より新しいと判定するので、
+          # プレリリース接尾辞を除いた本体部分どうしで比べる（本体が同じなら更新する）。
+          CURRENT=""
+          if [ -f tap/Formula/kaps.rb ]; then
+            CURRENT=$(sed -n 's/^ *version "\(.*\)"$/\1/p' tap/Formula/kaps.rb | head -n 1)
+          fi
+          CURRENT_BASE="${CURRENT%%-*}"
+          VERSION_BASE="${VERSION%%-*}"
+          if [ -n "${CURRENT}" ] && [ "${CURRENT_BASE}" != "${VERSION_BASE}" ]; then
+            NEWEST=$(printf '%s\n%s\n' "${CURRENT_BASE}" "${VERSION_BASE}" | sort -V | tail -n 1)
+            if [ "${NEWEST}" = "${CURRENT_BASE}" ]; then
+              echo "Tap already has kaps ${CURRENT}, which is newer than ${VERSION}. Leaving the formula untouched."
+              exit 0
+            fi
+          fi
+          sed -e "s/__VERSION__/${VERSION}/g" -e "s/__SHA256__/${SHA256}/g" \
+            .github/homebrew/kaps.rb.tmpl > tap/Formula/kaps.rb
+          cd tap
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add Formula/kaps.rb
+          if git diff --cached --quiet; then
+            echo "Formula already up to date. Nothing to commit."
+          else
+            git commit -m "kaps ${VERSION}"
+            git push
           fi
