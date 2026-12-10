@@ -37,7 +37,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -66,7 +66,7 @@ jobs:
 
       - name: Install Rust toolchain
         if: steps.check_published.outputs.exists == 'false'
-        uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           toolchain: stable
           components: clippy
@@ -128,7 +128,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # タグのソースを展開するためタグも取得する
 
@@ -189,13 +189,15 @@ jobs:
         if: steps.release_state.outputs.asset_exists == 'false'
         # サードパーティ製 action はタグの付け替えで中身が変わりうるため、
         # commit SHA で固定する。
-        uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           toolchain: stable
           target: aarch64-apple-darwin,x86_64-apple-darwin
           # lint は release ジョブで検証済み。過去のタグを新しい toolchain で
-          # ビルドし直すときに新規 warning で落ちないよう -D warnings を外す。
-          rustflags: ""
+          # ビルドし直すときに新規 warning で落ちないよう、warning をエラー扱い
+          # しない。v2 以降は既定で CARGO_BUILD_WARNINGS=deny が設定されるため
+          # build-warnings で上書きする（rustflags の既定値は空なので指定不要）。
+          build-warnings: warn
           cache: false
 
       # HEAD ではなくタグのソースからビルドする。main が先に進んだ後に再実行
