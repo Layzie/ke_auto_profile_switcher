@@ -194,8 +194,10 @@ jobs:
           toolchain: stable
           target: aarch64-apple-darwin,x86_64-apple-darwin
           # lint は release ジョブで検証済み。過去のタグを新しい toolchain で
-          # ビルドし直すときに新規 warning で落ちないよう -D warnings を外す。
-          rustflags: ""
+          # ビルドし直すときに新規 warning で落ちないよう、warning をエラー扱い
+          # しない。v2 以降は既定で CARGO_BUILD_WARNINGS=deny が設定されるため
+          # build-warnings で上書きする（rustflags の既定値は空なので指定不要）。
+          build-warnings: warn
           cache: false
 
       # HEAD ではなくタグのソースからビルドする。main が先に進んだ後に再実行
