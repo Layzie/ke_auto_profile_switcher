@@ -1,0 +1,53 @@
+name: CI
+
+# PR（Dependabot の action 更新を含む）をマージ前に検証する。
+# 公開・タグ作成・tap 更新は release.yml の役割で、このワークフローは
+# 何も公開せず、Secret や書き込み権限も使わない。
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# 同じ PR に新しい push があったら古い実行は打ち切る。
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # Karabiner-Elements は macOS 専用で、IOKit 依存のコードも macOS でしか
+    # ビルドされない。release.yml と同じランナーで検証する。
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # release.yml と同じ action を使い、Dependabot の更新もここで検証する。
+      # build-warnings は既定の deny のまま（warning があれば失敗させる）。
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          toolchain: stable
+          components: clippy
+          target: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Run clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Run tests
+        run: cargo test --locked
+
+      # release.yml の homebrew ジョブと同じ手順で universal binary が作れることを
+      # 確認する（成果物はどこにもアップロードしない）。
+      - name: Build universal binary (arm64 + x86_64)
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          lipo -create -output kaps \
+            target/aarch64-apple-darwin/release/kaps \
+            target/x86_64-apple-darwin/release/kaps
+          lipo -info kaps
