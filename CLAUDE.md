@@ -126,7 +126,6 @@ The `resolve_config()` function in `src/config/mod.rs` implements the priority l
   - `core-foundation` + `core-foundation-sys`: Core Foundation types (CFRunLoop, CFString, CFNumber) for the IOKit monitor
 - **Error handling**:
   - `thiserror`: Custom error type derivation
-  - `anyhow`: Error context (imported but minimal usage)
 - **Testing**:
   - `tempfile`: Temporary directories for filesystem tests
 
