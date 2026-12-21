@@ -66,7 +66,7 @@ jobs:
 
       - name: Install Rust toolchain
         if: steps.check_published.outputs.exists == 'false'
-        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           toolchain: stable
           components: clippy
@@ -189,7 +189,7 @@ jobs:
         if: steps.release_state.outputs.asset_exists == 'false'
         # サードパーティ製 action はタグの付け替えで中身が変わりうるため、
         # commit SHA で固定する。
-        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           toolchain: stable
           target: aarch64-apple-darwin,x86_64-apple-darwin
