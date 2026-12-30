@@ -7,7 +7,7 @@ use crate::monitor::usb::list_usb_devices;
 use crate::monitor::{DeviceIdentifier, KeyboardMapping};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
 /// Legacy configuration format (v1) for backward compatibility
@@ -185,7 +185,10 @@ impl Config {
             let mapping = Self::prompt_for_keyboard_mapping()?;
             keyboards.push(mapping);
 
-            let answer = Self::prompt_line("Add another keyboard? (y/N): ")?;
+            // End of input counts as the default answer, "no": everything needed
+            // for a valid config has been entered by now.
+            let answer =
+                Self::prompt_optional_line("Add another keyboard? (y/N): ")?.unwrap_or_default();
             if !answer.to_lowercase().starts_with('y') {
                 break;
             }
@@ -204,13 +207,24 @@ impl Config {
     }
 
     /// Print `prompt`, flush stdout, and read one trimmed line from stdin.
-    fn prompt_line(prompt: &str) -> Result<String> {
+    /// Returns `None` once stdin has reached end of input.
+    fn prompt_optional_line(prompt: &str) -> Result<Option<String>> {
         print!("{}", prompt);
         io::stdout().flush().map_err(AppError::Io)?;
+        read_trimmed_line(&mut io::stdin().lock())
+    }
 
-        let mut input = String::new();
-        io::stdin().read_line(&mut input).map_err(AppError::Io)?;
-        Ok(input.trim().to_string())
+    /// Like [`prompt_optional_line`](Self::prompt_optional_line), but end of
+    /// input is an error. An empty answer and a closed stdin must stay distinct:
+    /// re-prompting on the latter would loop forever.
+    fn prompt_line(prompt: &str) -> Result<String> {
+        Self::prompt_optional_line(prompt)?.ok_or_else(|| {
+            AppError::InvalidInput(
+                "stdin was closed before the interactive setup finished. Create the config file \
+                 first, or pass both --keyboard-id and --product-profile."
+                    .to_string(),
+            )
+        })
     }
 
     /// Like [`prompt_line`](Self::prompt_line), but re-prompts until the user
@@ -325,6 +339,16 @@ impl Config {
             .map_err(|e| AppError::Config(format!("Failed to write config file: {}", e)))?;
         Ok(())
     }
+}
+
+/// Read one line from `reader` and trim it, or return `None` at end of input. An
+/// empty line is `Some("")`.
+fn read_trimmed_line(reader: &mut impl BufRead) -> Result<Option<String>> {
+    let mut input = String::new();
+    if reader.read_line(&mut input).map_err(AppError::Io)? == 0 {
+        return Ok(None);
+    }
+    Ok(Some(input.trim().to_string()))
 }
 
 /// Resolve configuration from various sources

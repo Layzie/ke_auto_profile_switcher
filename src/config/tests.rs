@@ -224,3 +224,15 @@ fn test_config_with_priority_serialization() {
 
     assert_eq!(deserialized.keyboards[0].priority, 50);
 }
+
+#[test]
+fn test_read_trimmed_line_distinguishes_empty_line_from_end_of_input() {
+    let mut input: &[u8] = b"  Work Keyboard \n\nno trailing newline";
+
+    let mut next = || read_trimmed_line(&mut input).unwrap();
+    assert_eq!(next().as_deref(), Some("Work Keyboard"));
+    assert_eq!(next().as_deref(), Some(""));
+    assert_eq!(next().as_deref(), Some("no trailing newline"));
+    assert_eq!(next(), None);
+    assert_eq!(next(), None);
+}

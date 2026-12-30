@@ -276,9 +276,9 @@ unsafe fn drain_and_dispatch(ctx: &MonitorContext, iterator: io_iterator_t, conn
 
         if treat_as_initial {
             ctx.is_initial.set(false);
-            if !initial.is_empty() {
-                ctx.dispatch(DeviceEvent::Initial(initial));
-            }
+            // Dispatch even when empty: the handler then falls back to the
+            // default profile, correcting one left over from a previous run.
+            ctx.dispatch(DeviceEvent::Initial(initial));
         }
     }
 }
@@ -512,5 +512,39 @@ mod tests {
         let bt = DeviceIdentifier::bluetooth("HHKB-BT");
         assert!(is_monitored(&bt, &[], &["HHKB".to_string()])); // partial match
         assert!(!is_monitored(&bt, &[], &["Magic".to_string()]));
+    }
+
+    #[test]
+    fn first_drain_reports_initial_state_even_without_devices() {
+        use std::sync::Mutex;
+
+        let events: Arc<Mutex<Vec<DeviceEvent>>> = Arc::default();
+        let sink = Arc::clone(&events);
+        let ctx = MonitorContext {
+            product_ids: vec![0x1234],
+            bt_names: Vec::new(),
+            callback: Arc::new(move |event| {
+                sink.lock().unwrap().push(event);
+                Ok(())
+            }),
+            entry_map: RefCell::new(HashMap::new()),
+            is_initial: Cell::new(true),
+        };
+
+        // IOIteratorNext on a null iterator yields no objects, which stands in
+        // for "no monitored keyboard is connected".
+        const EMPTY_ITERATOR: io_iterator_t = 0;
+
+        // The initial state is reported once, although no device was found.
+        unsafe { drain_and_dispatch(&ctx, EMPTY_ITERATOR, true) };
+        assert!(matches!(
+            events.lock().unwrap().as_slice(),
+            [DeviceEvent::Initial(devices)] if devices.is_empty()
+        ));
+
+        // Later empty drains stay silent.
+        unsafe { drain_and_dispatch(&ctx, EMPTY_ITERATOR, true) };
+        unsafe { drain_and_dispatch(&ctx, EMPTY_ITERATOR, false) };
+        assert_eq!(events.lock().unwrap().len(), 1);
     }
 }
